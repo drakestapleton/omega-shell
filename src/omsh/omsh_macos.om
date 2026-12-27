@@ -1,0 +1,705 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Pure seeded OM-2 Apple Silicon macOS (a64macos) edition of omsh (Omega Shell).
+note Zero Xcode, zero clang, zero bash. Links only /usr/lib/libSystem.B.dylib.
+note Supports: --version, --help, --tsv, --json, --receipt FILE, -c CMD, run FILE.omsh,
+note           portable built-ins (echo, true, false, hash/sha256, stat, cmp, cat, head,
+note           wc, grep, assert, assert-sha256, cap, version), and declarative `cap` sealing.
+target a64macos
+om2
+
+global mac_io_buf uchar 32768
+global mac_io_buf2 uchar 32768
+global mac_src uchar 65536
+global mac_src_len ulong 1
+global mac_in_dig uchar 32
+global mac_fmt ulong 1
+global mac_rcpt_path uchar 4096
+global mac_rcpt_len ulong 1
+global mac_start_ns ulong 1
+global mac_sealed ulong 1
+global mac_allow_read uchar 4096
+global mac_allow_read_len ulong 1
+global mac_strict ulong 1
+
+text m_s_ver "omsh 1.0.0 (Omega Shell, Apple Silicon a64macos, Pure Seeded OM-2)\n"
+text m_s_help "omsh 1.0.0 - Omega Shell (Apple Silicon arm64 Mach-O, Pure Seeded OM-2)\nUsage:\n  omsh [-c CMD] [--tsv|--json] [--receipt FILE]\n  omsh run <script.omsh>   (strict capability-sealed execution)\n  omsh <script.omsh>\nBuilt-ins: echo true false hash sha256 stat cmp cat head wc grep assert assert-sha256 cap version\n"
+text m_s_hex "0123456789abcdef"
+text m_s_vflag "--version"
+text m_s_hflag "--help"
+text m_s_tsv "--tsv"
+text m_s_json "--json"
+text m_s_rcpt "--receipt"
+text m_s_run "run"
+text m_s_dashc "-c"
+text m_s_echo "echo"
+text m_s_true "true"
+text m_s_false "false"
+text m_s_hash "hash"
+text m_s_sha256 "sha256"
+text m_s_stat "stat"
+text m_s_cmp "cmp"
+text m_s_cat "cat"
+text m_s_wc "wc"
+text m_s_grep "grep"
+text m_s_assert "assert"
+text m_s_asha "assert-sha256"
+text m_s_cap "cap"
+text m_s_version "version"
+text m_s_dash_l "-l"
+text m_s_dash_c "-c"
+text m_s_eq "=="
+text m_s_ne "!="
+text m_s_tsv_hash "sha256\tbytes\tpath\n"
+text m_s_tsv_stat "type\tbytes\tpath\n"
+text m_s_tfile "file"
+text m_s_j1 "{\"sha256\":\""
+text m_s_j2 "\",\"bytes\":"
+text m_s_j3 ",\"path\":\""
+text m_s_j4 "\"}\n"
+text m_s_r1 "{\"tool\":\"omsh\",\"target\":\"a64macos\",\"version\":\"1.0.0\",\"exit\":"
+text m_s_r2 ",\"wall_ms\":"
+text m_s_r3 ",\"sealed\":"
+text m_s_r4 ",\"input_sha256\":\""
+text m_s_r5 "\"}\n"
+text m_s_denied "omsh: read denied (CAP_SEALED): "
+text m_s_cap_open "cap: open\n"
+text m_s_cap_sealed "cap: sealed (read-only allowed prefix)\n"
+text m_s_asha_ok "assert-sha256: PASS "
+text m_s_asha_fail "assert-sha256: FAIL "
+text m_s_cmp_diff "cmp: differ at byte "
+text m_s_open_err ": cannot open\n"
+text m_s_as_fail "assert: FAIL\n"
+
+fn m_eq s view uchar * sl ulong t view uchar * to ulong
+  if ne sl len t
+    ret 0
+  end
+  i = ulong 0
+  while lt i sl bound 64
+    if ne get s i get t i
+      ret 0
+    end
+    i = add i 1
+  end
+  ret 1
+end
+
+fn m_write_all fd int buf view uchar * ln ulong to void
+  off = ulong 0
+  while lt off ln bound 65536
+    r = write fd buf off sub ln off
+    if le r 0
+      break
+    end
+    off = add off ulong r
+  end
+end
+
+fn m_write_txt fd int t view uchar * to void
+  m_write_all fd t len t
+end
+
+fn m_write_dec fd int v ulong to void
+  t = new uchar 24 0
+  d = new uchar 24 0
+  x = v
+  n = ulong 0
+  while ge x 10 bound 24
+    put t n uchar add 48 rem x 10
+    x = div x 10
+    n = add n 1
+  end
+  put t n uchar add 48 x
+  n = add n 1
+  i = ulong 0
+  while lt i n bound 24
+    put d i get t sub sub n i 1
+    i = add i 1
+  end
+  m_write_all fd d n
+end
+
+fn m_write_hex32 fd int dig view uchar 32 to void
+  hx = new uchar 64 0
+  i = ulong 0
+  while lt i 32 bound 32
+    b = ulong get dig i
+    put hx mul i 2 get m_s_hex shr b 4
+    put hx add mul i 2 1 get m_s_hex and b 15
+    i = add i 1
+  end
+  m_write_all fd hx 64
+end
+
+fn m_hex_eq32 dig view uchar 32 exp view uchar * el ulong to ulong
+  if ne el 64
+    ret 0
+  end
+  hx = new uchar 64 0
+  i = ulong 0
+  while lt i 32 bound 32
+    b = ulong get dig i
+    put hx mul i 2 get m_s_hex shr b 4
+    put hx add mul i 2 1 get m_s_hex and b 15
+    i = add i 1
+  end
+  i = ulong 0
+  while lt i 64 bound 64
+    c = ulong get exp i
+    if and ge c 65 le c 70
+      c = add c 32
+    end
+    if ne c ulong get hx i
+      ret 0
+    end
+    i = add i 1
+  end
+  ret 1
+end
+
+note Capability check: when mac_sealed == 1, disallow absolute paths (starting with '/')
+note and disallow parent traversal ('..') unless path matches mac_allow_read prefix.
+fn m_cap_check_read p view uchar * pl ulong to ulong
+  if eq get mac_sealed 0 0
+    ret 0
+  end
+  if eq pl 0
+    ret 1
+  end
+  nl = new uchar 1 10
+  note Reject any ".." segment
+  i = ulong 0
+  while lt add i 1 pl bound 4096
+    if and eq get p i 46 eq get p add i 1 46
+      m_write_txt 2 m_s_denied
+      m_write_all 2 p pl
+      m_write_all 2 nl 1
+      ret 1
+    end
+    i = add i 1
+  end
+  note If relative path (not starting with '/'), allowed under `cap read .`
+  if ne get p 0 47
+    ret 0
+  end
+  note Absolute path must match mac_allow_read prefix if non-empty
+  al = get mac_allow_read_len 0
+  if and gt al 0 ge pl al
+    ok = ulong 1
+    k = ulong 0
+    while lt k al bound 4096
+      if ne get p k get mac_allow_read k
+        ok = 0
+        break
+      end
+      k = add k 1
+    end
+    if eq ok 1
+      ret 0
+    end
+  end
+  m_write_txt 2 m_s_denied
+  m_write_all 2 p pl
+  m_write_all 2 nl 1
+  ret 1
+end
+
+fn m_sha256_fd fd int dig edit uchar 32 nbytes edit ulong 1 to ulong
+  ctx = new uchar 104 0
+  sha256_init ctx
+  tot = ulong 0
+  step = ulong 0
+  while lt step 1000000 bound 1000000
+    r = read fd mac_io_buf 0 32768
+    if lt r 0
+      ret 1
+    end
+    if eq r 0
+      break
+    end
+    ur = ulong r
+    sha256_update ctx part mac_io_buf 0 ur
+    tot = add tot ur
+    step = add step 1
+  end
+  sha256_final ctx dig
+  put nbytes 0 tot
+  ret 0
+end
+
+note Tokenize a single command line into up to 16 args (offsets/lens in line)
+fn m_exec_line line view uchar * ll ulong to ulong
+  aoff = new ulong 16 0
+  alen = new ulong 16 0
+  na = ulong 0
+  p = ulong 0
+  while lt p ll bound 4096
+    while lt p ll bound 4096
+      c_ws = get line p
+      if and ne c_ws 32 ne c_ws 9
+        break
+      end
+      p = add p 1
+    end
+    if ge p ll
+      break
+    end
+    if eq get line p 35
+      break
+    end
+    if ge na 16
+      break
+    end
+    if or eq get line p 34 eq get line p 39
+      qch = get line p
+      p = add p 1
+      st = p
+      while lt p ll bound 4096
+        if eq get line p qch
+          break
+        end
+        p = add p 1
+      end
+      put aoff na st
+      put alen na sub p st
+      na = add na 1
+      if lt p ll
+        p = add p 1
+      end
+    else
+      st = p
+      while lt p ll bound 4096
+        c_tk = get line p
+        if or eq c_tk 32 eq c_tk 9
+          break
+        end
+        p = add p 1
+      end
+      put aoff na st
+      put alen na sub p st
+      na = add na 1
+    end
+  end
+  if eq na 0
+    ret 0
+  end
+  c0o = get aoff 0
+  c0l = get alen 0
+  nl = new uchar 1 10
+  sp = new uchar 1 32
+  sp2 = new uchar 2 32
+  tab = new uchar 1 9
+  dig = new uchar 32 0
+  nb = new ulong 1 0
+
+  note Handle declarative `cap read <path>`
+  if eq m_eq part line c0o c0l c0l m_s_cap 1
+    if eq na 1
+      if eq get mac_sealed 0 0
+        m_write_txt 1 m_s_cap_open
+      else
+        m_write_txt 1 m_s_cap_sealed
+      end
+      ret 0
+    end
+    put mac_sealed 0 1
+    if ge na 3
+      p2o = get aoff 2
+      p2l = get alen 2
+      if and gt p2l 0 eq get line p2o 47
+        k = ulong 0
+        while and lt k p2l lt k 4096 bound 4096
+          put mac_allow_read k get line add p2o k
+          k = add k 1
+        end
+        put mac_allow_read_len 0 k
+      end
+    end
+    ret 0
+  end
+
+  if eq m_eq part line c0o c0l c0l m_s_true 1
+    ret 0
+  end
+  if eq m_eq part line c0o c0l c0l m_s_false 1
+    ret 1
+  end
+  if eq m_eq part line c0o c0l c0l m_s_version 1
+    m_write_txt 1 m_s_ver
+    ret 0
+  end
+  if eq m_eq part line c0o c0l c0l m_s_echo 1
+    i = ulong 1
+    while lt i na bound 16
+      if gt i 1
+        m_write_all 1 sp 1
+      end
+      ao = get aoff i
+      al = get alen i
+      m_write_all 1 part line ao al al
+      i = add i 1
+    end
+    m_write_all 1 nl 1
+    ret 0
+  end
+  if or eq m_eq part line c0o c0l c0l m_s_hash 1 eq m_eq part line c0o c0l c0l m_s_sha256 1
+    fmt = get mac_fmt 0
+    if eq fmt 1
+      m_write_txt 1 m_s_tsv_hash
+    end
+    rc = ulong 0
+    i = ulong 1
+    while lt i na bound 16
+      ao = get aoff i
+      al = get alen i
+      if ne m_cap_check_read part line ao al al 0
+        rc = 1
+        i = add i 1
+        continue
+      end
+      fd = fopen line ao al 0 0
+      if lt fd 0
+        m_write_all 2 part line ao al al
+        m_write_txt 2 m_s_open_err
+        rc = 1
+        i = add i 1
+        continue
+      end
+      ok = m_sha256_fd int fd dig nb
+      ign = fclose int fd
+      if ne ok 0
+        rc = 1
+        i = add i 1
+        continue
+      end
+      if eq fmt 2
+        m_write_txt 1 m_s_j1
+        m_write_hex32 1 dig
+        m_write_txt 1 m_s_j2
+        m_write_dec 1 get nb 0
+        m_write_txt 1 m_s_j3
+        m_write_all 1 part line ao al al
+        m_write_txt 1 m_s_j4
+      else
+        m_write_hex32 1 dig
+        if eq fmt 1
+          m_write_all 1 tab 1
+          m_write_dec 1 get nb 0
+          m_write_all 1 tab 1
+        else
+          m_write_all 1 sp2 2
+        end
+        m_write_all 1 part line ao al al
+        m_write_all 1 nl 1
+      end
+      i = add i 1
+    end
+    ret rc
+  end
+  if eq m_eq part line c0o c0l c0l m_s_stat 1
+    if eq get mac_fmt 0 1
+      m_write_txt 1 m_s_tsv_stat
+    end
+    rc = ulong 0
+    i = ulong 1
+    while lt i na bound 16
+      ao = get aoff i
+      al = get alen i
+      if ne m_cap_check_read part line ao al al 0
+        rc = 1
+        i = add i 1
+        continue
+      end
+      fd = fopen line ao al 0 0
+      if lt fd 0
+        m_write_all 2 part line ao al al
+        m_write_txt 2 m_s_open_err
+        rc = 1
+        i = add i 1
+        continue
+      end
+      tot = ulong 0
+      step = ulong 0
+      while lt step 1000000 bound 1000000
+        r = read int fd mac_io_buf 0 32768
+        if le r 0
+          break
+        end
+        tot = add tot ulong r
+        step = add step 1
+      end
+      ign = fclose int fd
+      m_write_txt 1 m_s_tfile
+      m_write_all 1 tab 1
+      m_write_dec 1 tot
+      m_write_all 1 tab 1
+      m_write_all 1 part line ao al al
+      m_write_all 1 nl 1
+      i = add i 1
+    end
+    ret rc
+  end
+  if eq m_eq part line c0o c0l c0l m_s_cat 1
+    rc = ulong 0
+    i = ulong 1
+    while lt i na bound 16
+      ao = get aoff i
+      al = get alen i
+      if ne m_cap_check_read part line ao al al 0
+        rc = 1
+        i = add i 1
+        continue
+      end
+      fd = fopen line ao al 0 0
+      if lt fd 0
+        m_write_all 2 part line ao al al
+        m_write_txt 2 m_s_open_err
+        rc = 1
+        i = add i 1
+        continue
+      end
+      step = ulong 0
+      while lt step 1000000 bound 1000000
+        r = read int fd mac_io_buf 0 32768
+        if le r 0
+          break
+        end
+        m_write_all 1 mac_io_buf ulong r
+        step = add step 1
+      end
+      ign = fclose int fd
+      i = add i 1
+    end
+    ret rc
+  end
+  if eq m_eq part line c0o c0l c0l m_s_asha 1
+    if lt na 3
+      ret 2
+    end
+    ao = get aoff 1
+    al = get alen 1
+    eo = get aoff 2
+    el = get alen 2
+    if ne m_cap_check_read part line ao al al 0
+      ret 1
+    end
+    fd = fopen line ao al 0 0
+    if lt fd 0
+      ret 1
+    end
+    ok = m_sha256_fd int fd dig nb
+    ign = fclose int fd
+    if ne ok 0
+      ret 1
+    end
+    if eq m_hex_eq32 dig part line eo el el 1
+      m_write_txt 1 m_s_asha_ok
+      m_write_all 1 part line ao al al
+      m_write_all 1 nl 1
+      ret 0
+    end
+    m_write_txt 2 m_s_asha_fail
+    m_write_all 2 part line ao al al
+    m_write_all 2 nl 1
+    ret 1
+  end
+  if eq m_eq part line c0o c0l c0l m_s_assert 1
+    if lt na 4
+      ret 2
+    end
+    a1o = get aoff 1
+    a1l = get alen 1
+    opo = get aoff 2
+    opl = get alen 2
+    a2o = get aoff 3
+    a2l = get alen 3
+    same = ulong 0
+    if eq a1l a2l
+      same = 1
+      k = ulong 0
+      while lt k a1l bound 4096
+        if ne get line add a1o k get line add a2o k
+          same = 0
+          break
+        end
+        k = add k 1
+      end
+    end
+    if eq m_eq part line opo opl opl m_s_eq 1
+      if eq same 1
+        ret 0
+      end
+      m_write_txt 2 m_s_as_fail
+      ret 1
+    end
+    if eq m_eq part line opo opl opl m_s_ne 1
+      if eq same 0
+        ret 0
+      end
+      m_write_txt 2 m_s_as_fail
+      ret 1
+    end
+    ret 2
+  end
+  ret 127
+end
+
+fn m_run_buffer to ulong
+  n = get mac_src_len 0
+  last = ulong 0
+  pos = ulong 0
+  while lt pos n bound 65536
+    ls = pos
+    while lt pos n bound 65536
+      if eq get mac_src pos 10
+        break
+      end
+      pos = add pos 1
+    end
+    le_p = pos
+    if lt pos n
+      pos = add pos 1
+    end
+    ll = sub le_p ls
+    if gt ll 0
+      rc = m_exec_line part mac_src ls ll ll
+      last = rc
+      if and ne rc 0 ne get mac_strict 0 0
+        ret rc
+      end
+    end
+  end
+  ret last
+end
+
+fn m_write_receipt rc ulong to void
+  rl = get mac_rcpt_len 0
+  if eq rl 0
+    ret
+  end
+  t1 = ulong monons
+  t0 = get mac_start_ns 0
+  wms = ulong 0
+  if gt t1 t0
+    wms = div sub t1 t0 1000000
+  end
+  note omc translates portable O_WRONLY|O_CREAT|O_TRUNC (1|64|512 = 577) for a64macos
+  fd = fopen mac_rcpt_path 0 rl 577 420
+  if lt fd 0
+    ret
+  end
+  fdi = int fd
+  m_write_txt fdi m_s_r1
+  m_write_dec fdi rc
+  m_write_txt fdi m_s_r2
+  m_write_dec fdi wms
+  m_write_txt fdi m_s_r3
+  m_write_dec fdi get mac_sealed 0
+  m_write_txt fdi m_s_r4
+  m_write_hex32 fdi mac_in_dig
+  m_write_txt fdi m_s_r5
+  ign = fclose fdi
+end
+
+fn main to int
+  ac_l = argcnt
+  if le ac_l 0
+    ret 70
+  end
+  ac = ulong ac_l
+  abuf = new uchar 4096 0
+  dig = new uchar 32 0
+  put mac_fmt 0 0
+  put mac_rcpt_len 0 0
+  put mac_sealed 0 0
+  put mac_strict 0 0
+  put mac_allow_read_len 0 0
+  put mac_start_ns 0 ulong monons
+
+  ai = ulong 1
+  while lt ai ac bound 16
+    al = argread ai abuf 0 4096
+    if le al 0
+      break
+    end
+    ual = ulong al
+    if eq m_eq abuf ual m_s_vflag 1
+      m_write_txt 1 m_s_ver
+      ret 0
+    end
+    if eq m_eq abuf ual m_s_hflag 1
+      m_write_txt 1 m_s_help
+      ret 0
+    end
+    if eq m_eq abuf ual m_s_tsv 1
+      put mac_fmt 0 1
+      ai = add ai 1
+      continue
+    end
+    if eq m_eq abuf ual m_s_json 1
+      put mac_fmt 0 2
+      ai = add ai 1
+      continue
+    end
+    if and lt add ai 1 ac eq m_eq abuf ual m_s_rcpt 1
+      vl = argread add ai 1 mac_rcpt_path 0 4096
+      if lt vl 0
+        ret 70
+      end
+      put mac_rcpt_len 0 ulong vl
+      ai = add ai 2
+      continue
+    end
+    if and lt add ai 1 ac eq m_eq abuf ual m_s_run 1
+      put mac_strict 0 1
+      put mac_sealed 0 1
+      ai = add ai 1
+      continue
+    end
+    if and lt add ai 1 ac eq m_eq abuf ual m_s_dashc 1
+      cl = argread add ai 1 mac_src 0 65536
+      if lt cl 0
+        ret 70
+      end
+      put mac_src_len 0 ulong cl
+      sha256_hash part mac_src 0 ulong cl dig
+      k = ulong 0
+      while lt k 32 bound 32
+        put mac_in_dig k get dig k
+        k = add k 1
+      end
+      rc = m_run_buffer
+      m_write_receipt rc
+      ret int and rc 255
+    end
+    note Otherwise treat argument as script path
+    fd = fopen abuf 0 ual 0 0
+    if lt fd 0
+      m_write_all 2 abuf ual
+      m_write_txt 2 m_s_open_err
+      ret 127
+    end
+    tot = ulong 0
+    while lt tot 65536 bound 65536
+      r = read int fd mac_src tot sub 65536 tot
+      if le r 0
+        break
+      end
+      tot = add tot ulong r
+    end
+    ign = fclose int fd
+    put mac_src_len 0 tot
+    sha256_hash part mac_src 0 tot dig
+    k = ulong 0
+    while lt k 32 bound 32
+      put mac_in_dig k get dig k
+      k = add k 1
+    end
+    rc = m_run_buffer
+    m_write_receipt rc
+    ret int and rc 255
+  end
+  m_write_txt 1 m_s_help
+  ret 0
+end

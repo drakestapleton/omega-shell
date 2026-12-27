@@ -1,0 +1,178 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Declarative .omsh `cap` header parser, strict run mode, and JSON receipt writer.
+om2
+
+global omsh_strict_run ulong 1
+global omsh_rcpt_path uchar 4096
+global omsh_rcpt_len ulong 1
+global omsh_start_ns ulong 1
+global omsh_in_dig uchar 32
+global omsh_has_dig ulong 1
+global omsh_pol_buf uchar 8192
+global omsh_pol_len ulong 1
+
+text omc_s_run "run"
+text omc_s_rcpt "--receipt"
+text omc_s_ver_flag "--version"
+text omc_s_help_flag "--help"
+text omc_s_tsv_flag "--tsv"
+text omc_s_json_flag "--json"
+text omc_s_pol_hdr "principal 1\n"
+text omc_s_allow_p "allow "
+text omc_s_read_p "allow read "
+text omc_s_r1 "{\"tool\":\"omsh\",\"version\":\"1.0.0\",\"exit\":"
+text omc_s_r2 ",\"wall_ms\":"
+text omc_s_r3 ",\"sealed\":"
+text omc_s_r4 ",\"input_sha256\":\""
+text omc_s_r5 "\"}\n"
+text omc_s_help "omsh 1.0.0 - Omega Shell (Pure Seeded OM-2)\nUsage:\n  omsh [-c CMD] [--tsv|--json] [--receipt FILE] [--caps FILE] [--journal FILE]\n  omsh run <script.omsh>   (strict capability-sealed execution)\n  omsh <script.sh>         (POSIX sh compatibility mode)\n  omsh                     (interactive REPL)\n"
+
+fn omc_pol_append s view uchar * sl ulong to void
+  pl = get omsh_pol_len 0
+  i = ulong 0
+  while and lt i sl lt pl 8191 bound 4096
+    put omsh_pol_buf pl get s i
+    pl = add pl 1
+    i = add i 1
+  end
+  put omsh_pol_len 0 pl
+end
+
+fn omc_pol_append_ch ch uchar to void
+  pl = get omsh_pol_len 0
+  if lt pl 8191
+    put omsh_pol_buf pl ch
+    put omsh_pol_len 0 add pl 1
+  end
+end
+
+note Parse leading `cap <op> <path>` lines from sh_src[0..sh_src_len), replacing them with
+note comment spaces so line numbers stay intact. Builds omsh_pol_buf for osh_caps_load.
+note Returns 1 if strict capability policy should be armed (either `cap` lines found or omsh_strict_run==1).
+fn omsh_parse_cap_header to ulong
+  cwdbuf = new uchar 4096 0
+  n = get sh_src_len 0
+  put omsh_pol_len 0 0
+  omc_pol_append omc_s_pol_hdr len omc_s_pol_hdr
+  found_cap = ulong 0
+  pos = ulong 0
+  while lt pos n bound 65536
+    ls = pos
+    while lt pos n bound 65536
+      if eq get sh_src pos 10
+        break
+      end
+      pos = add pos 1
+    end
+    le_p = pos
+    if lt pos n
+      pos = add pos 1
+    end
+    note Skip leading spaces
+    p = ls
+    while and lt p le_p eq get sh_src p 32 bound 256
+      p = add p 1
+    end
+    if ge p le_p
+      continue
+    end
+    note Allow comment lines (#) before cap lines
+    if eq get sh_src p 35
+      continue
+    end
+    note Check if line starts with "cap "
+    if ge add p 4 le_p
+      if and eq get sh_src p 99 and eq get sh_src add p 1 97 and eq get sh_src add p 2 112 eq get sh_src add p 3 32
+        found_cap = 1
+        note Emit "allow <rest>\n" into omsh_pol_buf; if path is "." expand to CWD
+        omc_pol_append omc_s_allow_p len omc_s_allow_p
+        q = add p 4
+        while and lt q le_p eq get sh_src q 32 bound 256
+          q = add q 1
+        end
+        note Copy op token
+        while and lt q le_p ne get sh_src q 32 bound 64
+          omc_pol_append_ch get sh_src q
+          q = add q 1
+        end
+        omc_pol_append_ch 32
+        while and lt q le_p eq get sh_src q 32 bound 64
+          q = add q 1
+        end
+        note If path is "." expand to getcwd
+        if and eq sub le_p q 1 eq get sh_src q 46
+          cl = cwd cwdbuf 0 4096
+          if gt cl 1
+            omc_pol_append cwdbuf ulong sub cl 1
+          else
+            omc_pol_append_ch 47
+          end
+        else
+          segl = sub le_p q
+          omc_pol_append part sh_src q segl segl
+        end
+        omc_pol_append_ch 10
+        note Blank out cap line with spaces so line numbers stay intact
+        bk = ls
+        while lt bk le_p bound 4096
+          put sh_src bk 32
+          bk = add bk 1
+        end
+        continue
+      end
+    end
+    break
+  end
+  if and eq found_cap 0 eq get omsh_strict_run 0 0
+    ret 0
+  end
+  note If strict run with zero explicit cap lines, default to read-only CWD!
+  if and eq found_cap 0 ne get omsh_strict_run 0 0
+    cl = cwd cwdbuf 0 4096
+    if gt cl 1
+      omc_pol_append omc_s_read_p len omc_s_read_p
+      omc_pol_append cwdbuf ulong sub cl 1
+      omc_pol_append_ch 10
+    end
+  end
+  ret 1
+end
+
+fn omsh_hash_input n ulong to void
+  d = new uchar 32 0
+  sha256_hash part sh_src 0 n d
+  i = ulong 0
+  while lt i 32 bound 32
+    put omsh_in_dig i get d i
+    i = add i 1
+  end
+end
+
+fn omsh_write_receipt exit_rc ulong to void
+  rl = get omsh_rcpt_len 0
+  if eq rl 0
+    ret
+  end
+  t1 = ulong monons
+  t0 = get omsh_start_ns 0
+  wall_ms = ulong 0
+  if gt t1 t0
+    wall_ms = div sub t1 t0 1000000
+  end
+  fd = fopen omsh_rcpt_path 0 rl or OSH_O_WRONLY or OSH_O_CREAT OSH_O_TRUNC 420
+  if lt fd 0
+    ret
+  end
+  fdi = int fd
+  om_write_txt fdi omc_s_r1
+  om_write_dec fdi exit_rc
+  om_write_txt fdi omc_s_r2
+  om_write_dec fdi wall_ms
+  om_write_txt fdi omc_s_r3
+  om_write_dec fdi get cap_sealed 0
+  om_write_txt fdi omc_s_r4
+  om_write_hex32 fdi omsh_in_dig
+  om_write_txt fdi omc_s_r5
+  ign = fclose fdi
+end

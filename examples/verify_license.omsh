@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+# Example capability-sealed Omega Shell recipe (.omsh).
+# Run with:
+#   ./build/omsh run --receipt /tmp/license-receipt.json examples/verify_license.omsh
+cap read .
+
+echo "Verifying LICENSE under read-only current directory capability seal..."
+cap
+stat LICENSE
+assert-sha256 LICENSE 610fb442aefb71c9272d5b4b2cf484107e033c31d0c9fb7607cb2ec59e97f6cb
+echo "DONE: zero external tools, zero bash, bit-exact SHA-256 verified."

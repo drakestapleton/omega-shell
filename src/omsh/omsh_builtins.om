@@ -1,0 +1,931 @@
+note SPDX-License-Identifier: MIT
+note Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+note Pure seeded OM-2 portable core built-ins for omsh (Omega Shell).
+note Zero fork overhead, zero GNU/BSD drift, capability-sealed via osh_effect_check.
+om2
+
+const OMSH_B_ECHO ulong 10
+const OMSH_B_TRUE ulong 11
+const OMSH_B_FALSE ulong 12
+const OMSH_B_HASH ulong 13
+const OMSH_B_STAT ulong 14
+const OMSH_B_CMP ulong 15
+const OMSH_B_CAT ulong 16
+const OMSH_B_HEAD ulong 17
+const OMSH_B_WC ulong 18
+const OMSH_B_GREP ulong 19
+const OMSH_B_ASSERT ulong 20
+const OMSH_B_ASSERT_SHA ulong 21
+const OMSH_B_VERSION ulong 22
+const OMSH_B_ENV ulong 23
+const OMSH_B_CAP ulong 24
+const OMSH_B_HISTORY ulong 25
+
+note Output format mode: 0=pretty/default, 1=tsv, 2=json
+global omsh_fmt ulong 1
+global omsh_hist_buf uchar 16384
+global omsh_hist_len ulong 1
+global omsh_io_buf uchar 32768
+global omsh_io_buf2 uchar 32768
+
+text om_s_echo "echo"
+text om_s_true "true"
+text om_s_false "false"
+text om_s_hash "hash"
+text om_s_sha256 "sha256"
+text om_s_stat "stat"
+text om_s_cmp "cmp"
+text om_s_cat "cat"
+text om_s_head "head"
+text om_s_wc "wc"
+text om_s_grep "grep"
+text om_s_assert "assert"
+text om_s_asha "assert-sha256"
+text om_s_ver "version"
+text om_s_env "env"
+text om_s_cap "cap"
+text om_s_hist "history"
+text om_s_ver_out "omsh 1.0.0 (Omega Shell, Pure Seeded OM-2)\n"
+text om_s_hex "0123456789abcdef"
+text om_s_tsv_hash "sha256\tbytes\tpath\n"
+text om_s_tsv_stat "type\tbytes\tpath\n"
+text om_s_type_file "file"
+text om_s_type_dir "dir"
+text om_s_type_oth "other"
+text om_s_cap_open "cap: open (interactive)\n"
+text om_s_cap_sealed "cap: sealed ("
+text om_s_cap_grants " grants)\n"
+text om_s_cmp_usage "cmp: usage: cmp <file1> <file2>\n"
+text om_s_cmp_diff "cmp: differ at byte "
+text om_s_asha_usage "assert-sha256: usage: assert-sha256 <file> <expected_hex>\n"
+text om_s_asha_fail "assert-sha256: FAIL mismatch for "
+text om_s_asha_ok "assert-sha256: PASS "
+text om_s_as_usage "assert: usage: assert <lhs> ==|!= <rhs>\n"
+text om_s_as_fail "assert: FAIL\n"
+text om_s_open_err ": cannot open\n"
+text om_s_dash_n "-n"
+text om_s_dash_l "-l"
+text om_s_dash_c "-c"
+text om_s_dash_tsv "--tsv"
+text om_s_dash_json "--json"
+text om_s_eq "=="
+text om_s_ne "!="
+text om_s_j1 "{\"sha256\":\""
+text om_s_j2 "\",\"bytes\":"
+text om_s_j3 ",\"path\":\""
+text om_s_j4 "\"}\n"
+
+fn om_eq_txt buf view uchar * ln ulong t view uchar * to ulong
+  if ne ln len t
+    ret 0
+  end
+  i = ulong 0
+  while lt i ln bound 64
+    if ne get buf i get t i
+      ret 0
+    end
+    i = add i 1
+  end
+  ret 1
+end
+
+fn om_write_all fd int buf view uchar * ln ulong to void
+  off = ulong 0
+  while lt off ln bound 65536
+    r = write fd buf off sub ln off
+    if le r 0
+      break
+    end
+    off = add off ulong r
+  end
+end
+
+fn om_write_txt fd int t view uchar * to void
+  om_write_all fd t len t
+end
+
+fn om_dec v ulong dst edit uchar 24 to ulong
+  t = new uchar 24 0
+  x = v
+  n = ulong 0
+  while ge x 10 bound 24
+    put t n uchar add 48 rem x 10
+    x = div x 10
+    n = add n 1
+  end
+  put t n uchar add 48 x
+  n = add n 1
+  i = ulong 0
+  while lt i n bound 24
+    put dst i get t sub sub n i 1
+    i = add i 1
+  end
+  ret n
+end
+
+fn om_write_dec fd int v ulong to void
+  d = new uchar 24 0
+  n = om_dec v d
+  om_write_all fd d n
+end
+
+fn om_write_hex32 fd int dig view uchar 32 to void
+  hx = new uchar 64 0
+  i = ulong 0
+  while lt i 32 bound 32
+    b = ulong get dig i
+    put hx mul i 2 get om_s_hex shr b 4
+    put hx add mul i 2 1 get om_s_hex and b 15
+    i = add i 1
+  end
+  om_write_all fd hx 64
+end
+
+fn om_hex_eq32 dig view uchar 32 exp view uchar * el ulong to ulong
+  if ne el 64
+    ret 0
+  end
+  hx = new uchar 64 0
+  i = ulong 0
+  while lt i 32 bound 32
+    b = ulong get dig i
+    put hx mul i 2 get om_s_hex shr b 4
+    put hx add mul i 2 1 get om_s_hex and b 15
+    i = add i 1
+  end
+  i = ulong 0
+  while lt i 64 bound 64
+    c = ulong get exp i
+    if and ge c 65 le c 70
+      c = add c 32
+    end
+    if ne c ulong get hx i
+      ret 0
+    end
+    i = add i 1
+  end
+  ret 1
+end
+
+fn om_parse_u64 buf view uchar * ln ulong to ulong
+  v = ulong 0
+  i = ulong 0
+  while lt i ln bound 32
+    c = ulong get buf i
+    if or lt c 48 gt c 57
+      break
+    end
+    v = add mul v 10 sub c 48
+    i = add i 1
+  end
+  ret v
+end
+
+fn om_open_read_checked path view uchar * pl ulong errfd int to long
+  if ne osh_effect_check OSH_OP_OPEN_READ path pl errfd OSH_E_OK
+    ret -13
+  end
+  ret fopen path 0 pl OSH_O_RDONLY 0
+end
+
+fn omsh_match_builtin c ulong to ulong
+  if eq get rq_cmd_na c 0
+    ret OSH_B_NONE
+  end
+  nm = new uchar 64 0
+  nl = bi_copy_arg c 0 nm 64
+  if eq om_eq_txt nm nl om_s_echo 1
+    ret OMSH_B_ECHO
+  end
+  if eq om_eq_txt nm nl om_s_true 1
+    ret OMSH_B_TRUE
+  end
+  if eq om_eq_txt nm nl om_s_false 1
+    ret OMSH_B_FALSE
+  end
+  if or eq om_eq_txt nm nl om_s_hash 1 eq om_eq_txt nm nl om_s_sha256 1
+    ret OMSH_B_HASH
+  end
+  if eq om_eq_txt nm nl om_s_stat 1
+    ret OMSH_B_STAT
+  end
+  if eq om_eq_txt nm nl om_s_cmp 1
+    ret OMSH_B_CMP
+  end
+  if eq om_eq_txt nm nl om_s_cat 1
+    ret OMSH_B_CAT
+  end
+  if eq om_eq_txt nm nl om_s_head 1
+    ret OMSH_B_HEAD
+  end
+  if eq om_eq_txt nm nl om_s_wc 1
+    ret OMSH_B_WC
+  end
+  if eq om_eq_txt nm nl om_s_grep 1
+    ret OMSH_B_GREP
+  end
+  if eq om_eq_txt nm nl om_s_assert 1
+    ret OMSH_B_ASSERT
+  end
+  if eq om_eq_txt nm nl om_s_asha 1
+    ret OMSH_B_ASSERT_SHA
+  end
+  if eq om_eq_txt nm nl om_s_ver 1
+    ret OMSH_B_VERSION
+  end
+  if eq om_eq_txt nm nl om_s_env 1
+    ret OMSH_B_ENV
+  end
+  if eq om_eq_txt nm nl om_s_cap 1
+    ret OMSH_B_CAP
+  end
+  if eq om_eq_txt nm nl om_s_hist 1
+    ret OMSH_B_HISTORY
+  end
+  ret OSH_B_NONE
+end
+
+fn om_bi_echo c ulong io view int 3 to ulong
+  outfd = get io 1
+  na = get rq_cmd_na c
+  arg = new uchar 4096 0
+  sp = new uchar 1 32
+  nl = new uchar 1 10
+  no_nl = ulong 0
+  i = ulong 1
+  if gt na 1
+    al = bi_copy_arg c 1 arg 4096
+    if eq om_eq_txt arg al om_s_dash_n 1
+      no_nl = 1
+      i = 2
+    end
+  end
+  first = ulong 1
+  while lt i na bound 32
+    if eq first 0
+      om_write_all outfd sp 1
+    end
+    al = bi_copy_arg c i arg 4096
+    om_write_all outfd arg al
+    first = 0
+    i = add i 1
+  end
+  if eq no_nl 0
+    om_write_all outfd nl 1
+  end
+  ret 0
+end
+
+fn om_sha256_fd fd int dig edit uchar 32 nbytes edit ulong 1 to ulong
+  ctx = new uchar 104 0
+  sha256_init ctx
+  tot = ulong 0
+  step = ulong 0
+  while lt step 1000000 bound 1000000
+    r = read fd omsh_io_buf 0 32768
+    if lt r 0
+      ret 1
+    end
+    if eq r 0
+      break
+    end
+    ur = ulong r
+    sha256_update ctx part omsh_io_buf 0 ur
+    tot = add tot ur
+    step = add step 1
+  end
+  sha256_final ctx dig
+  put nbytes 0 tot
+  ret 0
+end
+
+fn om_bi_hash c ulong io view int 3 to ulong
+  outfd = get io 1
+  errfd = get io 2
+  na = get rq_cmd_na c
+  arg = new uchar 4096 0
+  dig = new uchar 32 0
+  nb = new ulong 1 0
+  fmt = get omsh_fmt 0
+  start_i = ulong 1
+  if gt na 1
+    al = bi_copy_arg c 1 arg 4096
+    if eq om_eq_txt arg al om_s_dash_tsv 1
+      fmt = 1
+      start_i = 2
+    else
+      if eq om_eq_txt arg al om_s_dash_json 1
+        fmt = 2
+        start_i = 2
+      else
+        if eq om_eq_txt arg al om_s_sha256 1
+          start_i = 2
+        end
+      end
+    end
+  end
+  if eq fmt 1
+    om_write_txt outfd om_s_tsv_hash
+  end
+  nl = new uchar 1 10
+  tab = new uchar 1 9
+  sp2 = new uchar 2 32
+  dash = new uchar 1 45
+  if ge start_i na
+    if ne om_sha256_fd get io 0 dig nb 0
+      ret 1
+    end
+    om_write_hex32 outfd dig
+    if eq fmt 1
+      om_write_all outfd tab 1
+      om_write_dec outfd get nb 0
+      om_write_all outfd tab 1
+    else
+      om_write_all outfd sp2 2
+    end
+    om_write_all outfd dash 1
+    om_write_all outfd nl 1
+    ret 0
+  end
+  rc = ulong 0
+  i = start_i
+  while lt i na bound 32
+    al = bi_copy_arg c i arg 4096
+    fd = om_open_read_checked arg al errfd
+    if lt fd 0
+      if ne fd -13
+        om_write_all errfd arg al
+        om_write_txt errfd om_s_open_err
+      end
+      rc = 1
+      i = add i 1
+      continue
+    end
+    ok = om_sha256_fd int fd dig nb
+    ign = fclose int fd
+    if ne ok 0
+      rc = 1
+      i = add i 1
+      continue
+    end
+    if eq fmt 2
+      om_write_txt outfd om_s_j1
+      om_write_hex32 outfd dig
+      om_write_txt outfd om_s_j2
+      om_write_dec outfd get nb 0
+      om_write_txt outfd om_s_j3
+      om_write_all outfd arg al
+      om_write_txt outfd om_s_j4
+    else
+      om_write_hex32 outfd dig
+      if eq fmt 1
+        om_write_all outfd tab 1
+        om_write_dec outfd get nb 0
+        om_write_all outfd tab 1
+      else
+        om_write_all outfd sp2 2
+      end
+      om_write_all outfd arg al
+      om_write_all outfd nl 1
+    end
+    i = add i 1
+  end
+  ret rc
+end
+
+fn om_bi_stat c ulong io view int 3 to ulong
+  outfd = get io 1
+  errfd = get io 2
+  na = get rq_cmd_na c
+  arg = new uchar 4096 0
+  st = new uchar 128 0
+  tab = new uchar 1 9
+  nl = new uchar 1 10
+  fmt = get omsh_fmt 0
+  start_i = ulong 1
+  if gt na 1
+    al = bi_copy_arg c 1 arg 4096
+    if eq om_eq_txt arg al om_s_dash_tsv 1
+      fmt = 1
+      start_i = 2
+    end
+  end
+  if eq fmt 1
+    om_write_txt outfd om_s_tsv_stat
+  end
+  rc = ulong 0
+  i = start_i
+  while lt i na bound 32
+    al = bi_copy_arg c i arg 4096
+    if ne osh_effect_check OSH_OP_OPEN_READ arg al errfd OSH_E_OK
+      rc = 1
+      i = add i 1
+      continue
+    end
+    r = stat arg 0 al st 0 128
+    if ne r 0
+      om_write_all errfd arg al
+      om_write_txt errfd om_s_open_err
+      rc = 1
+      i = add i 1
+      continue
+    end
+    mode = vs_u32_le st 16
+    sz = vs_u64_le st 48
+    if eq and mode 0xf000 0x4000
+      om_write_txt outfd om_s_type_dir
+    else
+      if eq and mode 0xf000 0x8000
+        om_write_txt outfd om_s_type_file
+      else
+        om_write_txt outfd om_s_type_oth
+      end
+    end
+    om_write_all outfd tab 1
+    om_write_dec outfd sz
+    om_write_all outfd tab 1
+    om_write_all outfd arg al
+    om_write_all outfd nl 1
+    i = add i 1
+  end
+  ret rc
+end
+
+fn om_bi_cmp c ulong io view int 3 to ulong
+  errfd = get io 2
+  na = get rq_cmd_na c
+  if lt na 3
+    om_write_txt errfd om_s_cmp_usage
+    ret 2
+  end
+  p1 = new uchar 4096 0
+  p2 = new uchar 4096 0
+  l1 = bi_copy_arg c 1 p1 4096
+  l2 = bi_copy_arg c 2 p2 4096
+  f1 = om_open_read_checked p1 l1 errfd
+  if lt f1 0
+    ret 2
+  end
+  f2 = om_open_read_checked p2 l2 errfd
+  if lt f2 0
+    ign = fclose int f1
+    ret 2
+  end
+  off = ulong 0
+  step = ulong 0
+  nl = new uchar 1 10
+  while lt step 1000000 bound 1000000
+    r1 = read int f1 omsh_io_buf 0 32768
+    r2 = read int f2 omsh_io_buf2 0 32768
+    if or lt r1 0 lt r2 0
+      ign = fclose int f1
+      ign = fclose int f2
+      ret 2
+    end
+    if and eq r1 0 eq r2 0
+      ign = fclose int f1
+      ign = fclose int f2
+      ret 0
+    end
+    u1 = ulong r1
+    u2 = ulong r2
+    mn = u1
+    if lt u2 mn
+      mn = u2
+    end
+    k = ulong 0
+    while lt k mn bound 32768
+      if ne get omsh_io_buf k get omsh_io_buf2 k
+        om_write_txt errfd om_s_cmp_diff
+        om_write_dec errfd add off k
+        om_write_all errfd nl 1
+        ign = fclose int f1
+        ign = fclose int f2
+        ret 1
+      end
+      k = add k 1
+    end
+    if ne u1 u2
+      om_write_txt errfd om_s_cmp_diff
+      om_write_dec errfd add off mn
+      om_write_all errfd nl 1
+      ign = fclose int f1
+      ign = fclose int f2
+      ret 1
+    end
+    off = add off mn
+    step = add step 1
+  end
+  ign = fclose int f1
+  ign = fclose int f2
+  ret 0
+end
+
+fn om_bi_cat c ulong io view int 3 to ulong
+  outfd = get io 1
+  errfd = get io 2
+  na = get rq_cmd_na c
+  if le na 1
+    step = ulong 0
+    while lt step 1000000 bound 1000000
+      r = read get io 0 omsh_io_buf 0 32768
+      if le r 0
+        break
+      end
+      om_write_all outfd omsh_io_buf ulong r
+      step = add step 1
+    end
+    ret 0
+  end
+  arg = new uchar 4096 0
+  rc = ulong 0
+  i = ulong 1
+  while lt i na bound 32
+    al = bi_copy_arg c i arg 4096
+    fd = om_open_read_checked arg al errfd
+    if lt fd 0
+      if ne fd -13
+        om_write_all errfd arg al
+        om_write_txt errfd om_s_open_err
+      end
+      rc = 1
+      i = add i 1
+      continue
+    end
+    step = ulong 0
+    while lt step 1000000 bound 1000000
+      r = read int fd omsh_io_buf 0 32768
+      if le r 0
+        break
+      end
+      om_write_all outfd omsh_io_buf ulong r
+      step = add step 1
+    end
+    ign = fclose int fd
+    i = add i 1
+  end
+  ret rc
+end
+
+fn om_bi_head c ulong io view int 3 to ulong
+  outfd = get io 1
+  errfd = get io 2
+  na = get rq_cmd_na c
+  arg = new uchar 4096 0
+  limit = ulong 10
+  fi = ulong 1
+  if gt na 2
+    al = bi_copy_arg c 1 arg 4096
+    if eq om_eq_txt arg al om_s_dash_n 1
+      al2 = bi_copy_arg c 2 arg 4096
+      limit = om_parse_u64 arg al2
+      fi = 3
+    end
+  end
+  fd = get io 0
+  close_fd = ulong 0
+  if lt fi na
+    al = bi_copy_arg c fi arg 4096
+    fdl = om_open_read_checked arg al errfd
+    if lt fdl 0
+      ret 1
+    end
+    fd = int fdl
+    close_fd = 1
+  end
+  lines = ulong 0
+  step = ulong 0
+  while and lt lines limit lt step 1000000 bound 1000000
+    r = read fd omsh_io_buf 0 32768
+    if le r 0
+      break
+    end
+    ur = ulong r
+    k = ulong 0
+    while lt k ur bound 32768
+      if eq get omsh_io_buf k 10
+        lines = add lines 1
+        if ge lines limit
+          k = add k 1
+          break
+        end
+      end
+      k = add k 1
+    end
+    om_write_all outfd omsh_io_buf k
+    step = add step 1
+  end
+  if ne close_fd 0
+    ign = fclose fd
+  end
+  ret 0
+end
+
+fn om_bi_wc c ulong io view int 3 to ulong
+  outfd = get io 1
+  errfd = get io 2
+  na = get rq_cmd_na c
+  arg = new uchar 4096 0
+  mode = ulong 0
+  fi = ulong 1
+  if gt na 1
+    al = bi_copy_arg c 1 arg 4096
+    if eq om_eq_txt arg al om_s_dash_l 1
+      mode = 1
+      fi = 2
+    else
+      if eq om_eq_txt arg al om_s_dash_c 1
+        mode = 2
+        fi = 2
+      end
+    end
+  end
+  fd = get io 0
+  close_fd = ulong 0
+  if lt fi na
+    al = bi_copy_arg c fi arg 4096
+    fdl = om_open_read_checked arg al errfd
+    if lt fdl 0
+      ret 1
+    end
+    fd = int fdl
+    close_fd = 1
+  end
+  nlines = ulong 0
+  nbytes = ulong 0
+  step = ulong 0
+  while lt step 1000000 bound 1000000
+    r = read fd omsh_io_buf 0 32768
+    if le r 0
+      break
+    end
+    ur = ulong r
+    nbytes = add nbytes ur
+    k = ulong 0
+    while lt k ur bound 32768
+      if eq get omsh_io_buf k 10
+        nlines = add nlines 1
+      end
+      k = add k 1
+    end
+    step = add step 1
+  end
+  if ne close_fd 0
+    ign = fclose fd
+  end
+  nl = new uchar 1 10
+  tab = new uchar 1 9
+  if eq mode 1
+    om_write_dec outfd nlines
+    om_write_all outfd nl 1
+  else
+    if eq mode 2
+      om_write_dec outfd nbytes
+      om_write_all outfd nl 1
+    else
+      om_write_dec outfd nlines
+      om_write_all outfd tab 1
+      om_write_dec outfd nbytes
+      om_write_all outfd nl 1
+    end
+  end
+  ret 0
+end
+
+fn om_line_contains line view uchar * ll ulong pat view uchar * pl ulong to ulong
+  if eq pl 0
+    ret 1
+  end
+  if lt ll pl
+    ret 0
+  end
+  lim = add sub ll pl 1
+  i = ulong 0
+  while lt i lim bound 8192
+    ok = ulong 1
+    j = ulong 0
+    while lt j pl bound 256
+      if ne get line add i j get pat j
+        ok = 0
+        break
+      end
+      j = add j 1
+    end
+    if eq ok 1
+      ret 1
+    end
+    i = add i 1
+  end
+  ret 0
+end
+
+fn om_bi_grep c ulong io view int 3 to ulong
+  outfd = get io 1
+  errfd = get io 2
+  na = get rq_cmd_na c
+  if lt na 2
+    ret 2
+  end
+  pat = new uchar 256 0
+  fp = new uchar 4096 0
+  lbuf = new uchar 8192 0
+  nl = new uchar 1 10
+  pl = bi_copy_arg c 1 pat 256
+  fd = get io 0
+  close_fd = ulong 0
+  if ge na 3
+    fl = bi_copy_arg c 2 fp 4096
+    fdl = om_open_read_checked fp fl errfd
+    if lt fdl 0
+      ret 2
+    end
+    fd = int fdl
+    close_fd = 1
+  end
+  ll = ulong 0
+  found = ulong 0
+  step = ulong 0
+  while lt step 1000000 bound 1000000
+    r = read fd omsh_io_buf 0 32768
+    if le r 0
+      break
+    end
+    ur = ulong r
+    k = ulong 0
+    while lt k ur bound 32768
+      ch = get omsh_io_buf k
+      if lt ll 8191
+        put lbuf ll ch
+        ll = add ll 1
+      end
+      if eq ch 10
+        if eq om_line_contains lbuf ll pat pl 1
+          om_write_all outfd lbuf ll
+          found = 1
+        end
+        ll = 0
+      end
+      k = add k 1
+    end
+    step = add step 1
+  end
+  if gt ll 0
+    if eq om_line_contains lbuf ll pat pl 1
+      om_write_all outfd lbuf ll
+      om_write_all outfd nl 1
+      found = 1
+    end
+  end
+  if ne close_fd 0
+    ign = fclose fd
+  end
+  if eq found 1
+    ret 0
+  end
+  ret 1
+end
+
+fn om_bi_assert c ulong io view int 3 to ulong
+  errfd = get io 2
+  na = get rq_cmd_na c
+  if lt na 4
+    om_write_txt errfd om_s_as_usage
+    ret 2
+  end
+  a = new uchar 1024 0
+  op = new uchar 16 0
+  b = new uchar 1024 0
+  la = bi_copy_arg c 1 a 1024
+  lo = bi_copy_arg c 2 op 16
+  lb = bi_copy_arg c 3 b 1024
+  same = ulong 0
+  if eq la lb
+    same = 1
+    i = ulong 0
+    while lt i la bound 1024
+      if ne get a i get b i
+        same = 0
+        break
+      end
+      i = add i 1
+    end
+  end
+  if eq om_eq_txt op lo om_s_eq 1
+    if eq same 1
+      ret 0
+    end
+    om_write_txt errfd om_s_as_fail
+    ret 1
+  end
+  if eq om_eq_txt op lo om_s_ne 1
+    if eq same 0
+      ret 0
+    end
+    om_write_txt errfd om_s_as_fail
+    ret 1
+  end
+  om_write_txt errfd om_s_as_usage
+  ret 2
+end
+
+fn om_bi_assert_sha c ulong io view int 3 to ulong
+  outfd = get io 1
+  errfd = get io 2
+  na = get rq_cmd_na c
+  if lt na 3
+    om_write_txt errfd om_s_asha_usage
+    ret 2
+  end
+  fp = new uchar 4096 0
+  exp = new uchar 128 0
+  dig = new uchar 32 0
+  nb = new ulong 1 0
+  fl = bi_copy_arg c 1 fp 4096
+  el = bi_copy_arg c 2 exp 128
+  fd = om_open_read_checked fp fl errfd
+  if lt fd 0
+    ret 1
+  end
+  ok = om_sha256_fd int fd dig nb
+  ign = fclose int fd
+  if ne ok 0
+    ret 1
+  end
+  nl = new uchar 1 10
+  if eq om_hex_eq32 dig exp el 1
+    om_write_txt outfd om_s_asha_ok
+    om_write_all outfd fp fl
+    om_write_all outfd nl 1
+    ret 0
+  end
+  om_write_txt errfd om_s_asha_fail
+  om_write_all errfd fp fl
+  om_write_all errfd nl 1
+  ret 1
+end
+
+fn om_bi_cap io view int 3 to ulong
+  outfd = get io 1
+  if eq get cap_sealed 0 0
+    om_write_txt outfd om_s_cap_open
+    ret 0
+  end
+  om_write_txt outfd om_s_cap_sealed
+  om_write_dec outfd get cap_ngrants 0
+  om_write_txt outfd om_s_cap_grants
+  ret 0
+end
+
+fn omsh_builtin_run bi ulong c ulong io view int 3 to ulong
+  if eq bi OMSH_B_ECHO
+    ret om_bi_echo c io
+  end
+  if eq bi OMSH_B_TRUE
+    ret 0
+  end
+  if eq bi OMSH_B_FALSE
+    ret 1
+  end
+  if eq bi OMSH_B_HASH
+    ret om_bi_hash c io
+  end
+  if eq bi OMSH_B_STAT
+    ret om_bi_stat c io
+  end
+  if eq bi OMSH_B_CMP
+    ret om_bi_cmp c io
+  end
+  if eq bi OMSH_B_CAT
+    ret om_bi_cat c io
+  end
+  if eq bi OMSH_B_HEAD
+    ret om_bi_head c io
+  end
+  if eq bi OMSH_B_WC
+    ret om_bi_wc c io
+  end
+  if eq bi OMSH_B_GREP
+    ret om_bi_grep c io
+  end
+  if eq bi OMSH_B_ASSERT
+    ret om_bi_assert c io
+  end
+  if eq bi OMSH_B_ASSERT_SHA
+    ret om_bi_assert_sha c io
+  end
+  if eq bi OMSH_B_VERSION
+    om_write_txt get io 1 om_s_ver_out
+    ret 0
+  end
+  if eq bi OMSH_B_ENV
+    ret bi_export c io
+  end
+  if eq bi OMSH_B_CAP
+    ret om_bi_cap io
+  end
+  if eq bi OMSH_B_HISTORY
+    om_write_all get io 1 omsh_hist_buf get omsh_hist_len 0
+    ret 0
+  end
+  ret 1
+end

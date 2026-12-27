@@ -1,0 +1,109 @@
+Omega Systems Core (omega-mv)
+Copyright (c) 2026 Drake Stapleton <drake@aienos.com>
+Repository: https://interplane.io/drakestapleton/omega-mv
+
+Licensor and rights holder: Drake Stapleton
+Official project contact for notices: drake@aienos.com
+License identifier: MIT
+License text: LICENSE
+
+Drake Stapleton releases the first-party code and accompanying documentation
+in this revision of omega-mv under the MIT License. This includes the
+compiler, its embedded first-party sources, runtimes, GPU implementations,
+applications and training tools. The standalone omega-compiler distribution
+uses the same MIT license for shared first-party material.
+
+Separately licensed components, data, weights, media and imported materials
+retain their own terms and notices. An SPDX header on first-party work
+does not replace notices for portions incorporated from other sources.
+
+SEPARATELY LICENSED AND THIRD-PARTY COMPONENTS
+----------------------------------------------
+1. om/arboris_ontology.om
+   Derived from Arboris, Copyright 2026 Adam Pippert (commit
+   803b432c9be11f0150faa7199d33c40adbda9ae6), ontologies/upper and domains
+   v0.1.0. Upstream license: Apache-2.0. Native Omega transcription offered
+   under MIT with upstream attribution retained.
+
+2. om/tls/aesgcm.om (data layout inspiration) and om/tls/test/ vectors
+   om/tls/aesgcm.om follows the bit-sliced data layout and transposition
+   of BearSSL aes_ct64 (Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>,
+   MIT license; full text preserved in om/tls/NOTICE.bearssl).
+   Cryptographic test vectors under om/tls/test/ retain their upstream
+   Wycheproof, NIST/CAVP, RFC 7748, and RFC 8439 notices preserved beside
+   each vector directory.
+
+3. protocol/omnet/om/tka/ (tka.om, tkapool.om, tkastate.om) and
+   protocol/omnet/om/tkasig/ (tkasig.om)
+   Derived behavior from Tailscale v1.102.0 tka/{aum,key,state,tka,sync,sig}.go.
+   Copyright (c) Tailscale Inc & contributors.
+   License: BSD-3-Clause. Existing per-file SPDX headers retained.
+   Note: protocol/omnet/om/tkasig/tkasig.om references tailscale.LICENSE
+   upstream, which is not bundled in this checkout.
+
+4. gpu/driver/aien-gpu/
+   - units/, gpu_selftest.om, kcheck.om, and tests/ (imported from
+     aien-gpu e2dce03ad): MIT OR GPL-2.0-only.
+
+5. aienux/ source import (71a521f3) and aienux/allen/
+   Separately licensed imported files retain their MIT SPDX terms.
+   Specifically, 15 files under aienux/allen/
+   (demo.om, efi-main.om, http.om, look-chat.om, look-install.om, look-mind.om,
+   look-paint.om, look-show.om, look-sky.om, look-skydata.om, look-stat.om,
+   platform.om, session.om, tests/https-live.om, tests/look-submit.om) plus
+   aienux/tools/imac-image/imac-image.om and
+   aienux/tools/spark-image/spark-image.om carry MIT SPDX headers.
+
+6. src/source-aware/vendor/ (LICENSE, NOTICE, sha256.om)
+   Hash-pinned (tools/source-aware/imports.sha256) historical import from
+   aien-dev/aien-sovereign-core-mv retaining its pinned LICENSE, NOTICE, and
+   sha256.om.
+
+7. evidence/ and docs/evidence/
+   Preserved immutable verification receipts, logs, and historical archives.
+   Retain the licenses and terms under which they were originally published.
+
+8. bench/ and research/om-bench/controls/
+   External benchmark competitor implementations and pinned qualification
+   oracles retain their respective upstream licenses and file headers.
+
+9. core/sovereign-core/om/vendor/ (ec.om, json.om, sha256.om)
+   Vendored/imported utility modules (including sha256.om imported from
+   aien-dev/benchmarks-mv commit 567c5da595ebc9abebcd4dd195b1b8d7fb7507f4);
+   retain their prior terms and existing file headers.
+
+10. Earlier Omega distributions
+    First-party Omega Bridge, Physis and consolidated research sources in
+    this revision use MIT. Earlier versions included files distributed
+    under Apache-2.0 WITH LLVM-exception. The prior texts are preserved in
+    docs/licenses/Apache-2.0-WITH-LLVM-exception.txt and
+    docs/licenses/omega-bridge-NOTICE.txt.
+
+11. Embedded components and reference inputs
+    The dual-licensed driver sections in the VFIO sources retain their
+    MIT OR GPL-2.0-only notices. Separately attributed code in the Allen
+    certificate verifier, bundled historical compiler copies and Glimmer
+    retains its original notices. Pinned test corpora, archived baselines
+    and proof replay inputs keep their recorded terms.
+
+INFORMATIONAL REFERENCES
+------------------------
+- seed/sm80/sm80.tbl documents encoding fields read by hand from Mesa NAK
+  (src/nouveau/compiler/nak/sm70_encode.rs at mesa
+  02f13375231bf0a9ed20b09cb21171351053be52; MIT; Copyright (c) 2022
+  Collabora, Ltd.). No external tool was run to generate the table.
+
+NAMES AND ATTRIBUTION
+---------------------
+M. Drake Stapleton coined AIEN (Artificial Intelligence Engineering Network)
+and Omegese. AIEN, AienOS, Aien, aienux, Interplane, Interplane Strand Exchange,
+Omega Helix, Omegese, HopBot and Omega Studio are trademarks or brand
+designations of M. Drake Stapleton. The software license does not grant
+trademark rights.
+
+PRIOR REVISIONS
+---------------
+Previous releases retain their original licenses and notices. Immutable
+evidence, archived receipts, historical proof replays and the documents in
+docs/srcl/ preserve the terms and records of their respective revisions.
+See ACKNOWLEDGMENTS.md for the project history.
